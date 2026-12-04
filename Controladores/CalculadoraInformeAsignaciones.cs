@@ -194,6 +194,7 @@ public static class CalculadoraInformeAsignaciones
                 resumen.DiasCierre.Add((cierre - asignacion.FechaAsignacion).TotalDays);
             }
 
+            // Snapshot al FinUtc del periodo (fin del mes o del trimestre), no suma de cierres mensuales.
             if (asignacion.FechaAsignacion < ventana.FinUtc &&
                 (asignacion.FechaCierre is null || asignacion.FechaCierre >= ventana.FinUtc))
             {
@@ -333,17 +334,19 @@ public static class CalculadoraInformeAsignaciones
 
     private static DefinicionesInformeDto Definiciones(string periodoTipo)
     {
-        var alcance = periodoTipo == PeriodosInformeAsignacion.Ultimos3Meses
-            ? "el trimestre seleccionado"
-            : "el mes seleccionado";
+        var esTrimestre = periodoTipo == PeriodosInformeAsignacion.Ultimos3Meses;
+        var alcance = esTrimestre ? "el trimestre seleccionado" : "el mes seleccionado";
+        var abiertas = esTrimestre
+            ? "Asignaciones que seguían abiertas al último día del trimestre (snapshot al cierre del periodo ancla). No se suman las abiertas al cierre de cada mes."
+            : "Asignaciones creadas hasta el fin del mes que seguían abiertas en ese instante (fecha de cierre nula o posterior al cierre del mes).";
 
         return new DefinicionesInformeDto
         {
-            Creadas = $"Cantidad de asignaciones con fecha de asignación dentro de {alcance} (hora de Argentina). En tres meses se suman; no se promedian.",
-            Cerradas = $"Cantidad de asignaciones con fecha de cierre dentro de {alcance} (hora de Argentina).",
-            AbiertasAlCierre = "Asignaciones creadas hasta el fin del periodo que seguían abiertas en ese instante (fecha de cierre nula o posterior).",
-            Sla = "(Cerradas dentro de vigencia / cerradas del periodo) × 100. Se recalcula sobre el conjunto, no como promedio de los porcentajes mensuales. Dentro de vigencia: fecha de cierre ≤ fin de vigencia.",
-            Tme = "Promedio de (fecha de cierre − fecha de asignación) en días, sobre las asignaciones cerradas del periodo.",
+            Creadas = $"Cantidad de asignaciones con fecha de asignación dentro de {alcance} (hora de Argentina).{(esTrimestre ? " En tres meses se suman; no se promedian." : "")}",
+            Cerradas = $"Cantidad de asignaciones con fecha de cierre dentro de {alcance} (hora de Argentina).{(esTrimestre ? " En tres meses se suman; no se promedian." : "")}",
+            AbiertasAlCierre = abiertas,
+            Sla = "(Cerradas dentro de vigencia / cerradas del periodo) × 100. Se recalcula sobre el conjunto del periodo, no como promedio de los porcentajes mensuales. Dentro de vigencia: fecha de cierre ≤ fin de vigencia.",
+            Tme = "Promedio de (fecha de cierre − fecha de asignación) en días, sobre las asignaciones cerradas del periodo (conjunto del periodo, no promedio de TME mensuales).",
             Ocupacion = "Cada grupo aporta (cuposOcupados / cupoHabilitado) × 100. La ocupación media es el promedio de esas ocupaciones. cupoHabilitado es el cupo de la asignación. P50 y P90 usan el percentil inclusivo de esas mismas ocupaciones.",
         };
     }

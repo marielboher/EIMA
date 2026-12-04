@@ -104,6 +104,77 @@ public class CalculadoraInformeAsignacionesPruebas
         Assert.Equal(informe.Cerradas, informe.Total.Cerradas);
     }
 
+    /// <summary>
+    /// CA01: en «últimos 3 meses» las abiertas al cierre son snapshot al fin del trimestre,
+    /// no la suma de abiertas al cierre de cada mes intermedio.
+    /// </summary>
+    [Fact]
+    public void Abiertas_al_cierre_del_trimestre_usan_fin_del_periodo_no_suma_mensual()
+    {
+        var trimestre = CalculadoraInformeAsignaciones.Ventana(PeriodosInformeAsignacion.Ultimos3Meses, 2026, 10);
+        var finAgosto = CalculadoraInformeAsignaciones.Ventana(PeriodosInformeAsignacion.Mes, 2026, 8).FinUtc;
+        var finSeptiembre = CalculadoraInformeAsignaciones.Ventana(PeriodosInformeAsignacion.Mes, 2026, 9).FinUtc;
+
+        // Abierta a fin de agosto, cerrada en septiembre → no cuenta al cierre del trimestre.
+        var soloAbiertaEnAgosto = new AsignacionInformeOrigen
+        {
+            Id = _secuencia++,
+            MateriaId = 1,
+            MateriaNombre = "Matemática",
+            DocenteId = 1,
+            DocenteNombre = "Pérez, Ana",
+            FechaAsignacion = trimestre.InicioUtc.AddDays(1),
+            FinVigencia = trimestre.FinUtc.AddMonths(1),
+            FechaCierre = finAgosto.AddDays(5),
+            CupoHabilitado = 10,
+            CuposOcupados = 1
+        };
+
+        // Abierta a fin de septiembre, cerrada en octubre → no cuenta al cierre del trimestre.
+        var soloAbiertaEnSeptiembre = new AsignacionInformeOrigen
+        {
+            Id = _secuencia++,
+            MateriaId = 1,
+            MateriaNombre = "Matemática",
+            DocenteId = 1,
+            DocenteNombre = "Pérez, Ana",
+            FechaAsignacion = finAgosto.AddDays(2),
+            FinVigencia = trimestre.FinUtc.AddMonths(1),
+            FechaCierre = finSeptiembre.AddDays(3),
+            CupoHabilitado = 10,
+            CuposOcupados = 1
+        };
+
+        // Sigue abierta al fin de octubre → cuenta una sola vez.
+        var abiertaAlCierreTrimestre = new AsignacionInformeOrigen
+        {
+            Id = _secuencia++,
+            MateriaId = 1,
+            MateriaNombre = "Matemática",
+            DocenteId = 1,
+            DocenteNombre = "Pérez, Ana",
+            FechaAsignacion = trimestre.InicioUtc.AddDays(10),
+            FinVigencia = trimestre.FinUtc.AddMonths(1),
+            FechaCierre = null,
+            CupoHabilitado = 10,
+            CuposOcupados = 2
+        };
+
+        var informe = CalculadoraInformeAsignaciones.Calcular(
+            new[] { soloAbiertaEnAgosto, soloAbiertaEnSeptiembre, abiertaAlCierreTrimestre },
+            PeriodosInformeAsignacion.Ultimos3Meses,
+            2026,
+            10,
+            comparar: false,
+            materiaId: null,
+            materiaNombre: null,
+            Array.Empty<MateriaOpcionDto>());
+
+        Assert.Equal(1, informe.AbiertasAlCierre);
+        Assert.Contains("último día del trimestre", informe.Definiciones.AbiertasAlCierre, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("No se suman", informe.Definiciones.AbiertasAlCierre, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public void Ocupacion_media_es_el_promedio_de_los_porcentajes_de_cada_grupo()
     {
