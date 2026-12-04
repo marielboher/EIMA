@@ -56,7 +56,10 @@ public partial class AsignacionesAulaController : ControllerBase
         if (limite < 1) limite = 25;
         if (limite > 100) limite = 100;
 
-        var consulta = ConstruirConsulta(estado, buscar, aulaId, materiaId, docenteId, vigenciaDesde, vigenciaHasta);
+        if (!TryResolverAlcanceDocente(docenteId, out var docenteFiltro, out var errorAlcance))
+            return errorAlcance!;
+
+        var consulta = ConstruirConsulta(estado, buscar, aulaId, materiaId, docenteFiltro, vigenciaDesde, vigenciaHasta);
         if (consulta.Error is not null)
             return BadRequest(new { mensaje = consulta.Error });
 
@@ -95,9 +98,13 @@ public partial class AsignacionesAulaController : ControllerBase
             .Select(MapProjection())
             .FirstOrDefaultAsync(ct);
 
-        return asignacion == null
-            ? NotFound(new { mensaje = "No se encontró la asignación solicitada." })
-            : Ok(asignacion);
+        if (asignacion == null)
+            return NotFound(new { mensaje = "No se encontró la asignación solicitada." });
+
+        if (!PuedeAccederAsignacion(asignacion.DocenteId))
+            return NotFound(new { mensaje = "No se encontró la asignación solicitada." });
+
+        return Ok(asignacion);
     }
 
     /// <summary>
@@ -124,7 +131,10 @@ public partial class AsignacionesAulaController : ControllerBase
         if (formatoNormalizado is not ("csv" or "xlsx"))
             return BadRequest(new { mensaje = "El formato debe ser csv o xlsx." });
 
-        var consulta = ConstruirConsulta(estado, buscar, aulaId, materiaId, docenteId, vigenciaDesde, vigenciaHasta);
+        if (!TryResolverAlcanceDocente(docenteId, out var docenteFiltro, out var errorAlcance))
+            return errorAlcance!;
+
+        var consulta = ConstruirConsulta(estado, buscar, aulaId, materiaId, docenteFiltro, vigenciaDesde, vigenciaHasta);
         if (consulta.Error is not null)
             return BadRequest(new { mensaje = consulta.Error });
 
@@ -138,9 +148,9 @@ public partial class AsignacionesAulaController : ControllerBase
                 .FirstOrDefaultAsync(ct)
             : null;
 
-        var docenteNombre = docenteId is > 0
+        var docenteNombre = docenteFiltro is > 0
             ? await _context.Personas.AsNoTracking()
-                .Where(p => p.Id == docenteId.Value)
+                .Where(p => p.Id == docenteFiltro.Value)
                 .Select(p => (p.Apellido + ", " + p.Nombre).Trim())
                 .FirstOrDefaultAsync(ct)
             : null;
@@ -319,6 +329,7 @@ public partial class AsignacionesAulaController : ControllerBase
 
     /// <summary>Crea la asignación en estado Abierta, con fechaAsignacion y cuposOcupados = 0.</summary>
     [HttpPost]
+    [Authorize(Roles = RolesSistema.SuperAdmin + "," + RolesSistema.Administrativo)]
     [ProducesResponseType(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Crear([FromBody] GuardarAsignacionAulaDto dto, CancellationToken ct)
@@ -403,6 +414,7 @@ public partial class AsignacionesAulaController : ControllerBase
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [Authorize(Roles = RolesSistema.SuperAdmin + "," + RolesSistema.Administrativo)]
     public async Task<IActionResult> Cerrar(int id, CancellationToken ct)
     {
         var asignacion = await _context.AsignacionesAula.FirstOrDefaultAsync(a => a.Id == id, ct);
@@ -585,6 +597,54 @@ public partial class AsignacionesAulaController : ControllerBase
                     ?? User.FindFirstValue("sub");
 
         return int.TryParse(idStr, out personaId);
+    }
+
+    private bool EsProfesor() =>
+        User.IsInRole(RolesSistema.Profesor);
+
+    /// <summary>
+    /// El profesor solo ve/exporta sus propios grupos. Staff puede filtrar por cualquier docente.
+    /// </summary>
+    private bool TryResolverAlcanceDocente(
+        int? docenteIdSolicitado,
+        out int? docenteFiltro,
+        out ActionResult? error)
+    {
+        docenteFiltro = docenteIdSolicitado is > 0 ? docenteIdSolicitado : null;
+        error = null;
+
+        if (!EsProfesor())
+            return true;
+
+        if (!TryObtenerPersonaId(out var personaId))
+        {
+            error = Unauthorized(new { mensaje = "No se pudo identificar al usuario." });
+            return false;
+        }
+
+        // Ignora cualquier docenteId ajeno: siempre se fuerza al profesor autenticado.
+        docenteFiltro = personaId;
+        return true;
+    }
+
+    private bool PuedeAccederAsignacion(int docenteId)
+    {
+        if (!EsProfesor())
+            return true;
+
+        return TryObtenerPersonaId(out var personaId) && personaId == docenteId;
+    }
+
+    private async Task<bool> EsAsignacionDelProfesorAsync(int asignacionId, CancellationToken ct)
+    {
+        if (!EsProfesor())
+            return true;
+
+        if (!TryObtenerPersonaId(out var personaId))
+            return false;
+
+        return await _context.AsignacionesAula.AsNoTracking()
+            .AnyAsync(a => a.Id == asignacionId && a.DocenteId == personaId, ct);
     }
 
     private static VistaListadoDto MapearVista(VistaListadoAsignacion vista) => new()

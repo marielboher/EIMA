@@ -12,6 +12,9 @@ public partial class AsignacionesAulaController
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ListadoAlumnosGrupoDto>> GetAlumnos(int id, CancellationToken ct)
     {
+        if (!await EsAsignacionDelProfesorAsync(id, ct))
+            return NotFound(new { mensaje = "No se encontró el grupo solicitado." });
+
         var listado = await _cupo.ListarInscriptosAsync(id, ct);
         return listado is null
             ? NotFound(new { mensaje = "No se encontró el grupo solicitado." })
@@ -27,6 +30,9 @@ public partial class AsignacionesAulaController
         [FromQuery] string? buscar,
         CancellationToken ct)
     {
+        if (!await EsAsignacionDelProfesorAsync(id, ct))
+            return NotFound(new { mensaje = "No se encontró el grupo solicitado." });
+
         var candidatos = await _cupo.ListarCandidatosAsync(id, buscar, ct);
         return candidatos is null
             ? NotFound(new { mensaje = "No se encontró el grupo solicitado." })
@@ -40,6 +46,9 @@ public partial class AsignacionesAulaController
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> VincularAlumno(int id, [FromBody] VincularAlumnoGrupoDto dto, CancellationToken ct)
     {
+        if (!await EsAsignacionDelProfesorAsync(id, ct))
+            return NotFound(new { mensaje = "No se encontró el grupo solicitado." });
+
         if (dto.PersonaId <= 0)
             return BadRequest(new { mensaje = "El alumno es obligatorio." });
 
@@ -63,6 +72,9 @@ public partial class AsignacionesAulaController
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DarBajaAlumno(int id, int personaId, CancellationToken ct)
     {
+        if (!await EsAsignacionDelProfesorAsync(id, ct))
+            return NotFound(new { mensaje = "No se encontró el grupo solicitado." });
+
         var resultado = await _cupo.DarBajaVinculoAsync(id, personaId, ct);
         if (!resultado.Exito)
             return ErrorCupo(resultado);
