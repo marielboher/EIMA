@@ -14,6 +14,7 @@ namespace Controladores;
 public class PersonasController : ControllerBase
 {
     private const string RolesAdmin = RolesSistema.SuperAdmin + "," + RolesSistema.Administrativo;
+    private const string RolesAdminYProfesor = RolesAdmin + "," + RolesSistema.Profesor;
 
     private readonly EimaDbContext _context;
     private readonly Microsoft.AspNetCore.Identity.IPasswordHasher<CuentaUsuario> _passwordHasher;
@@ -81,7 +82,7 @@ public class PersonasController : ControllerBase
     }
 
     /// <summary>Lista personas con rol, tipo de colaborador y cuenta, con filtros de rol, estado, búsqueda y paginación en el servidor de a 20 registros (HU15).</summary>
-    [Authorize(Roles = RolesAdmin)]
+    [Authorize(Roles = RolesAdminYProfesor)]
     [HttpGet]
     public async Task<IActionResult> GetAll(
         [FromQuery] string? rol,
@@ -153,7 +154,7 @@ public class PersonasController : ControllerBase
         });
     }
 
-    [Authorize(Roles = RolesAdmin)]
+    [Authorize(Roles = RolesAdminYProfesor)]
     [HttpGet("{id:int}")]
     public async Task<ActionResult<Persona>> GetById(int id, CancellationToken ct)
     {
@@ -454,16 +455,24 @@ public class PersonasController : ControllerBase
         if (string.IsNullOrWhiteSpace(dto.Direccion))
             validacion.Agregar(nameof(dto.Direccion), "La dirección es obligatoria.");
 
-        if (string.IsNullOrWhiteSpace(dto.Rol))
-            validacion.Agregar(nameof(dto.Rol), "El rol es obligatorio.");
-
         if (string.IsNullOrWhiteSpace(dto.CorreoElectronico))
             validacion.Agregar(nameof(dto.CorreoElectronico), "El correo electrónico es obligatorio.");
         else if (!System.Text.RegularExpressions.Regex.IsMatch(dto.CorreoElectronico.Trim(), @"^[^@\s]+@[^@\s]+\.[^@\s]+$"))
             validacion.Agregar(nameof(dto.CorreoElectronico), "Formato de correo electrónico inválido.");
 
+        // El rol no se cambia desde el ABM (solo vía Gestión de roles). Se usa el rol actual de la persona.
+        var rolActual = (persona.Rol?.Nombre ?? string.Empty).Trim().ToLowerInvariant();
+        var rolUI = rolActual switch
+        {
+            RolesSistema.Alumno => "alumno",
+            RolesSistema.Profesor => "profesor",
+            RolesSistema.Administrativo => "administrativo",
+            RolesSistema.SuperAdmin => "super_admin",
+            _ => rolActual
+        };
+
         // Validar salario positivo para colaborador (HU11 - CA03)
-        if (dto.Rol != null && dto.Rol.Trim().ToLowerInvariant() == "colaborador" && dto.Salario.HasValue && dto.Salario.Value <= 0)
+        if ((rolUI == "colaborador" || rolUI == "administrativo") && dto.Salario.HasValue && dto.Salario.Value <= 0)
         {
             validacion.Agregar(nameof(dto.Salario), "El salario debe ser un número positivo.");
         }
@@ -498,37 +507,14 @@ public class PersonasController : ControllerBase
             });
         }
 
-        // 3. Mapeo de Roles de UI a Roles del Sistema
-        var rolNombre = (dto.Rol ?? "").Trim().ToLowerInvariant() switch
-        {
-            "alumno" => RolesSistema.Alumno,
-            "docente" or "profesor" => RolesSistema.Profesor,
-            "colaborador" or "administrativo" => RolesSistema.Administrativo,
-            _ => (dto.Rol ?? "").Trim().ToLowerInvariant()
-        };
-
-        var rol = await _context.Roles.FirstOrDefaultAsync(r => r.Nombre == rolNombre, ct);
-        if (rol == null)
-        {
-            return BadRequest(new
-            {
-                errores = new[]
-                {
-                    new Controladores.Autenticacion.ErrorCampo(nameof(dto.Rol), $"El rol especificado '{rolNombre}' no está configurado.")
-                }
-            });
-        }
-
-        // 4. Actualizar datos básicos
+        // 3. Actualizar datos básicos (sin modificar RolId)
         persona.Nombre = dto.Nombre.Trim();
         persona.Apellido = dto.Apellido.Trim();
         persona.Dni = dniNormalizado;
         persona.Telefono = dto.Telefono.Trim();
         persona.Direccion = dto.Direccion.Trim();
-        persona.RolId = rol.Id;
 
-        // 5. HU11 - CA02: Limpieza de campos opcionales del resto de roles para evitar orphan data (evitar contaminación cruzada)
-        var rolUI = (dto.Rol ?? string.Empty).Trim().ToLowerInvariant();
+        // 4. HU11 - CA02: Limpieza de campos opcionales del resto de roles para evitar orphan data (evitar contaminación cruzada)
         if (rolUI == "alumno")
         {
             // Opcionales de Alumno
@@ -660,15 +646,7 @@ public class PersonasController : ControllerBase
             await _context.SaveChangesAsync(ct);
 
             // Actualizar materias del docente: reemplaza las existentes por las nuevas
-            var rolNombreEdit = (dto.Rol ?? "").Trim().ToLowerInvariant() switch
-            {
-                "alumno" => RolesSistema.Alumno,
-                "docente" or "profesor" => RolesSistema.Profesor,
-                "colaborador" or "administrativo" => RolesSistema.Administrativo,
-                _ => (dto.Rol ?? "").Trim().ToLowerInvariant()
-            };
-
-            if (rolNombreEdit == RolesSistema.Profesor)
+            if (rolActual == RolesSistema.Profesor)
             {
                 var materiasActuales = await _context.ProfesoresMaterias
                     .Where(pm => pm.DocenteId == id)

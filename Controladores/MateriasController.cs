@@ -11,7 +11,7 @@ namespace Controladores;
 
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles = RolesSistema.SuperAdmin + "," + RolesSistema.Administrativo)]
+[Authorize(Roles = RolesSistema.SuperAdmin + "," + RolesSistema.Administrativo + "," + RolesSistema.Profesor)]
 public class MateriasController : ControllerBase
 {
     private readonly EimaDbContext _context;
