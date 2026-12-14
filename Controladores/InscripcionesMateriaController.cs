@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using AccesoDatos;
 using Entidades;
 using Microsoft.AspNetCore.Authorization;
@@ -10,9 +11,10 @@ namespace Controladores;
 
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles = RolesSistema.SuperAdmin + "," + RolesSistema.Administrativo)]
+[Authorize(Roles = RolesSistema.SuperAdmin + "," + RolesSistema.Administrativo + "," + RolesSistema.Alumno)]
 public class InscripcionesMateriaController : ControllerBase
 {
+    private const string RolesStaff = RolesSistema.SuperAdmin + "," + RolesSistema.Administrativo;
     private static readonly HashSet<string> ExtensionesComprobantePermitidas =
         new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".webp", ".gif" };
 
@@ -51,6 +53,15 @@ public class InscripcionesMateriaController : ControllerBase
             .Include(i => i.Materia)
             .Include(i => i.Estado);
 
+        // El alumno solo ve sus propias inscripciones.
+        if (EsAlumno())
+        {
+            if (!TryObtenerPersonaId(out var personaId))
+                return Unauthorized(new { mensaje = "No se pudo identificar al usuario." });
+
+            query = query.Where(i => i.PersonaId == personaId);
+        }
+
         if (!string.IsNullOrWhiteSpace(estado) &&
             !estado.Equals("todos", StringComparison.OrdinalIgnoreCase))
         {
@@ -58,7 +69,7 @@ public class InscripcionesMateriaController : ControllerBase
             query = query.Where(i => i.Estado.Nombre == estadoNorm);
         }
 
-        if (!string.IsNullOrWhiteSpace(buscar))
+        if (!EsAlumno() && !string.IsNullOrWhiteSpace(buscar))
         {
             var term = buscar.Trim().ToLowerInvariant();
             query = query.Where(i =>
@@ -105,11 +116,18 @@ public class InscripcionesMateriaController : ControllerBase
         if (inscripcion == null)
             return NotFound(new { mensaje = "No se encontró la inscripción solicitada." });
 
+        if (EsAlumno())
+        {
+            if (!TryObtenerPersonaId(out var personaId) || inscripcion.PersonaId != personaId)
+                return NotFound(new { mensaje = "No se encontró la inscripción solicitada." });
+        }
+
         return Ok(MapDetalle(inscripcion));
     }
 
     /// <summary>Alta de inscripción (HU17).</summary>
     [HttpPost]
+    [Authorize(Roles = RolesStaff)]
     [ProducesResponseType(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> Crear([FromBody] GuardarInscripcionDto dto, CancellationToken ct)
@@ -188,6 +206,7 @@ public class InscripcionesMateriaController : ControllerBase
 
     /// <summary>Edición de estado y clases (HU19).</summary>
     [HttpPut("{id:int}")]
+    [Authorize(Roles = RolesStaff)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -241,6 +260,7 @@ public class InscripcionesMateriaController : ControllerBase
 
     /// <summary>Baja lógica: Estado = Cancelada (HU21).</summary>
     [HttpPatch("{id:int}/baja")]
+    [Authorize(Roles = RolesStaff)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -286,6 +306,7 @@ public class InscripcionesMateriaController : ControllerBase
 
     /// <summary>Registra un pago asociado a la inscripción (HU20). Comprobante opcional (imagen).</summary>
     [HttpPost("{id:int}/pagos")]
+    [Authorize(Roles = RolesStaff)]
     [Consumes("multipart/form-data")]
     [ProducesResponseType(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -477,5 +498,14 @@ public class InscripcionesMateriaController : ControllerBase
             .Sum(p => p.Monto);
 
         return dto;
+    }
+
+    private bool EsAlumno() => User.IsInRole(RolesSistema.Alumno);
+
+    private bool TryObtenerPersonaId(out int personaId)
+    {
+        var idStr = User.FindFirstValue(ClaimTypes.NameIdentifier)
+                    ?? User.FindFirstValue("sub");
+        return int.TryParse(idStr, out personaId);
     }
 }

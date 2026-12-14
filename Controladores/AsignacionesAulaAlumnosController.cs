@@ -1,3 +1,5 @@
+using Entidades;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -12,7 +14,7 @@ public partial class AsignacionesAulaController
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ListadoAlumnosGrupoDto>> GetAlumnos(int id, CancellationToken ct)
     {
-        if (!await EsAsignacionDelProfesorAsync(id, ct))
+        if (!await EsAsignacionAccesibleAsync(id, ct))
             return NotFound(new { mensaje = "No se encontró el grupo solicitado." });
 
         var listado = await _cupo.ListarInscriptosAsync(id, ct);
@@ -23,6 +25,7 @@ public partial class AsignacionesAulaController
 
     /// <summary>Alumnos activos con inscripción Activa a la materia que todavía no ocupan el grupo.</summary>
     [HttpGet("{id:int}/alumnos/candidatos")]
+    [Authorize(Roles = RolesOperativosGrupo)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<IReadOnlyList<CandidatoGrupoDto>>> GetCandidatos(
@@ -30,7 +33,7 @@ public partial class AsignacionesAulaController
         [FromQuery] string? buscar,
         CancellationToken ct)
     {
-        if (!await EsAsignacionDelProfesorAsync(id, ct))
+        if (!await EsAsignacionAccesibleAsync(id, ct))
             return NotFound(new { mensaje = "No se encontró el grupo solicitado." });
 
         var candidatos = await _cupo.ListarCandidatosAsync(id, buscar, ct);
@@ -41,12 +44,13 @@ public partial class AsignacionesAulaController
 
     /// <summary>Vincula un alumno al grupo y reserva el cupo en la misma transacción.</summary>
     [HttpPost("{id:int}/alumnos")]
+    [Authorize(Roles = RolesOperativosGrupo)]
     [ProducesResponseType(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> VincularAlumno(int id, [FromBody] VincularAlumnoGrupoDto dto, CancellationToken ct)
     {
-        if (!await EsAsignacionDelProfesorAsync(id, ct))
+        if (!await EsAsignacionAccesibleAsync(id, ct))
             return NotFound(new { mensaje = "No se encontró el grupo solicitado." });
 
         if (dto.PersonaId <= 0)
@@ -67,12 +71,13 @@ public partial class AsignacionesAulaController
 
     /// <summary>Baja lógica del vínculo. Libera el cupo y conserva el histórico.</summary>
     [HttpDelete("{id:int}/alumnos/{personaId:int}")]
+    [Authorize(Roles = RolesOperativosGrupo)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DarBajaAlumno(int id, int personaId, CancellationToken ct)
     {
-        if (!await EsAsignacionDelProfesorAsync(id, ct))
+        if (!await EsAsignacionAccesibleAsync(id, ct))
             return NotFound(new { mensaje = "No se encontró el grupo solicitado." });
 
         var resultado = await _cupo.DarBajaVinculoAsync(id, personaId, ct);
