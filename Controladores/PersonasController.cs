@@ -138,8 +138,9 @@ public class PersonasController : ControllerBase
             .Include(p => p.TipoColaborador)
             .Include(p => p.CuentaUsuario)
             .Include(p => p.ProfesoresMaterias).ThenInclude(pm => pm.Materia)
-            .OrderBy(p => p.Apellido)
-            .ThenBy(p => p.Nombre)
+            .OrderBy(p => p.Nombre.ToLower())
+            .ThenBy(p => p.Apellido.ToLower())
+            .ThenBy(p => p.Id)
             .Skip((pagina - 1) * limite)
             .Take(limite)
             .ToListAsync(ct);
