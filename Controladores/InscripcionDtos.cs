@@ -30,6 +30,14 @@ public class EditarInscripcionDto
     public string Estado { get; set; } = string.Empty;
 }
 
+public class CambiarEstadoPagoDto
+{
+    /// <summary>Nombre del estado destino (Pendiente o Confirmado).</summary>
+    [Required]
+    [MaxLength(50)]
+    public string Estado { get; set; } = string.Empty;
+}
+
 public class GuardarPagoDto
 {
     [Required]

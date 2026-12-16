@@ -304,6 +304,61 @@ public class InscripcionesMateriaController : ControllerBase
         });
     }
 
+    /// <summary>Reactiva una inscripción Cancelada (Estado = Activa). No restaura vínculos a grupos de aula.</summary>
+    [HttpPatch("{id:int}/reactivar")]
+    [Authorize(Roles = RolesStaff)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Reactivar(int id, CancellationToken ct)
+    {
+        var inscripcion = await _context.Inscripciones
+            .Include(i => i.Estado)
+            .Include(i => i.Persona)
+            .Include(i => i.Materia)
+            .FirstOrDefaultAsync(i => i.Id == id, ct);
+
+        if (inscripcion == null)
+            return NotFound(new { mensaje = "No se encontró la inscripción solicitada." });
+
+        if (!string.Equals(inscripcion.Estado.Nombre, EstadosInscripcionSistema.Cancelada, StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new { mensaje = "Solo se pueden reactivar inscripciones canceladas." });
+
+        if (!inscripcion.Persona.Activo)
+            return BadRequest(new { mensaje = "No se puede reactivar: el alumno está inactivo." });
+
+        if (!inscripcion.Materia.Activa)
+            return BadRequest(new { mensaje = "No se puede reactivar: la materia está inactiva." });
+
+        if (inscripcion.ClasesTomadas >= inscripcion.ClasesTotales)
+            return BadRequest(new { mensaje = "No se puede reactivar: ya se tomaron todas las clases contratadas." });
+
+        var estadosBloqueo = EstadosInscripcionSistema.BloqueanDuplicado;
+        var duplicado = await _context.Inscripciones
+            .AnyAsync(i =>
+                i.Id != id &&
+                i.PersonaId == inscripcion.PersonaId &&
+                i.MateriaId == inscripcion.MateriaId &&
+                estadosBloqueo.Contains(i.Estado.Nombre), ct);
+        if (duplicado)
+        {
+            return BadRequest(new
+            {
+                mensaje = "No se puede reactivar: el alumno ya tiene otra inscripción activa o suspendida en la misma materia."
+            });
+        }
+
+        var estadoActiva = await ObtenerEstadoInscripcionAsync(EstadosInscripcionSistema.Activa, ct);
+        if (estadoActiva == null)
+            return StatusCode(500, new { mensaje = "No está configurado el estado Activa." });
+
+        inscripcion.EstadoId = estadoActiva.Id;
+        await _context.SaveChangesAsync(ct);
+
+        var actualizada = await CargarDetalleAsync(id, ct);
+        return Ok(MapDetalle(actualizada!));
+    }
+
     /// <summary>Registra un pago asociado a la inscripción (HU20). Comprobante opcional (imagen).</summary>
     [HttpPost("{id:int}/pagos")]
     [Authorize(Roles = RolesStaff)]
@@ -388,6 +443,65 @@ public class InscripcionesMateriaController : ControllerBase
             await tx.RollbackAsync(ct);
             throw;
         }
+    }
+
+    /// <summary>
+    /// Cambia el estado de un pago existente (Pendiente ⇄ Confirmado) y mantiene el monto pagado de la inscripción:
+    /// al confirmar se suma el monto; al volver a Pendiente se resta.
+    /// </summary>
+    [HttpPatch("{id:int}/pagos/{pagoId:int}/estado")]
+    [Authorize(Roles = RolesStaff)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> CambiarEstadoPago(
+        int id,
+        int pagoId,
+        [FromBody] CambiarEstadoPagoDto dto,
+        CancellationToken ct)
+    {
+        var inscripcion = await _context.Inscripciones
+            .FirstOrDefaultAsync(i => i.Id == id, ct);
+        if (inscripcion == null)
+            return NotFound(new { mensaje = "No se encontró la inscripción solicitada." });
+
+        var pago = await _context.Pagos
+            .Include(p => p.Estado)
+            .FirstOrDefaultAsync(p => p.Id == pagoId && p.InscripcionMateriaId == id, ct);
+        if (pago == null)
+            return NotFound(new { mensaje = "No se encontró el pago solicitado para esta inscripción." });
+
+        var nuevoEstado = await ObtenerEstadoPagoAsync(dto.Estado, ct);
+        if (nuevoEstado == null)
+            return BadRequest(new { mensaje = "El estado de pago indicado no es válido." });
+
+        if (pago.EstadoId == nuevoEstado.Id)
+            return BadRequest(new { mensaje = $"El pago ya se encuentra en estado {nuevoEstado.Nombre}." });
+
+        var eraConfirmado = pago.Estado.Nombre == EstadosPagoSistema.Confirmado;
+        var seraConfirmado = nuevoEstado.Nombre == EstadosPagoSistema.Confirmado;
+
+        await using var tx = await _context.Database.BeginTransactionAsync(ct);
+        try
+        {
+            if (!eraConfirmado && seraConfirmado)
+                inscripcion.MontoPagado += pago.Monto;
+            else if (eraConfirmado && !seraConfirmado)
+                inscripcion.MontoPagado = Math.Max(0m, inscripcion.MontoPagado - pago.Monto);
+
+            pago.EstadoId = nuevoEstado.Id;
+
+            await _context.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        catch
+        {
+            await tx.RollbackAsync(ct);
+            throw;
+        }
+
+        var actualizada = await CargarDetalleAsync(id, ct);
+        return Ok(MapDetalle(actualizada!));
     }
 
     private async Task<Inscripciones?> CargarDetalleAsync(int id, CancellationToken ct)
